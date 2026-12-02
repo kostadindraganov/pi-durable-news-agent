@@ -16,7 +16,6 @@
       "kind": "atom",
       "name": "Simon Willison",
       "url": "https://simonwillison.net/atom/everything/",
-      "interval_min": 15,
       "weight": 1.2
     },
     {
@@ -156,7 +155,6 @@
       "kind": "atom",
       "name": "Epoch AI",
       "url": "https://epoch.ai/atom.xml",
-      "interval_min": 15,
       "weight": 1.1
     },
     {
@@ -170,7 +168,6 @@
       "kind": "atom",
       "name": "Aider blog",
       "url": "https://aider.chat/feed.xml",
-      "interval_min": 15,
       "weight": 1.0
     },
     {

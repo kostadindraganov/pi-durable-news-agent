@@ -17,7 +17,7 @@ export function saveSource(deps: Deps) {
     returns:
       "Text: the saved source (id, name, kind, entries now, url), the source that already covers the site, or the skipped lead.",
     description:
-      "Save a source for future sweeps. Give lead_id from SOURCE_LEADS or a URL (blog, news page, feed, GitHub repo or YouTube channel). For a YouTube channel, pass its @handle URL or /channel/ URL directly. The tool finds the channel's Atom feed and checks its channel ID. With skip true and a lead_id, close a lead that is not a news source.",
+      "Save a source for future sweeps. Give lead_id from SOURCE_LEADS or a URL (blog, news page, feed, GitHub repo or YouTube channel). In chat, pass the atom_url returned by resolve_youtube_channel to save a YouTube channel. With skip true and a lead_id, close a lead that is not a news source.",
     parameters: Type.Object({
       url: Type.Optional(Type.String()),
       lead_id: Type.Optional(Type.Integer()),
@@ -76,7 +76,7 @@ export function saveSource(deps: Deps) {
       let sourceUrl = url;
       if (youtube) {
         try {
-          sourceUrl = youtubeFeedUrl(await resolveYouTubeChannel(http, parsed));
+          sourceUrl = youtubeFeedUrl(await resolveYouTubeChannel(http, parsed, config.sandbaseKey));
         } catch (error) {
           return discoveryError(error);
         }
@@ -105,7 +105,6 @@ export function saveSource(deps: Deps) {
           name: (args.name ?? found.name).slice(0, 60),
           url: found.url,
           weight: 1,
-          intervalMin: 30,
           origin: lead ? "upvote" : "agent",
           reason: args.reason,
         });
@@ -118,7 +117,7 @@ export function saveSource(deps: Deps) {
         leadId: lead?.id,
       });
       return toolText(
-        `Saved source #${source.id} ${source.name} (${source.kind}, ${found.entries} entries now): ${source.url}. Future sweeps fetch it every ${source.intervalMin} minutes.`,
+        `Saved source #${source.id} ${source.name} (${source.kind}, ${found.entries} entries now): ${source.url}. Refresh interval: ${source.intervalMin} minutes.`,
       );
     },
   });

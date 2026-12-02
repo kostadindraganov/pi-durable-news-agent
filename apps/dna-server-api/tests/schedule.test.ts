@@ -7,7 +7,10 @@ test("scheduled sweeps are spaced from the last cron sweep and react to interval
   const { store, cleanup } = tempStore();
   try {
     const schedule = new Schedule({ store, cronSchedule: "*/5 * * * *" });
-    assert.equal(schedule.every(), 5, "every 5 minutes by default");
+    assert.equal(schedule.every(), 720, "every 12 hours by default");
+    const uneven = new Schedule({ store, cronSchedule: "*/7 * * * *" });
+    assert.equal(uneven.every(), 720);
+    assert.ok(uneven.presets().includes(720));
     assert.deepEqual(
       new Schedule({ store, cronSchedule: "* * * * *" }).presets(),
       [1, 5, 10, 15, 30, 60, 360, 720, 1440],
@@ -22,7 +25,10 @@ test("scheduled sweeps are spaced from the last cron sweep and react to interval
       .run(new Date(last + 500).toISOString(), cron.id);
     store.sweeps.create({ requestId: "c2", trigger: "cron", status: "skipped" });
     store.sweeps.create({ requestId: "m1", trigger: "manual", status: "completed" });
+    schedule.set({ cardsPerSweep: 10 });
+    assert.equal(schedule.next(now)?.getTime(), last + 720 * 60_000);
     schedule.set({ everyMinutes: 15 });
+    assert.equal(new Schedule({ store, cronSchedule: "*/5 * * * *" }).every(), 15);
     assert.deepEqual(schedule.due(now), { due: true }, "a shorter interval is already due");
     assert.equal(schedule.next(now)?.toISOString(), "2026-11-23T23:50:00.000Z");
     for (const everyMinutes of [360, 720, 1440]) {

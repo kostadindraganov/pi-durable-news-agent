@@ -20,6 +20,7 @@ before(async () => {
   ({ app, cleanup, dir } = await fauxApp({
     DNA_FIXTURE_SET: "news",
     FIRECRAWL_API_KEY: "fc-test",
+    SANDBASE_API_KEY: "",
   }));
   const doc = app.store.sources.cache({
     url: "https://example.com/durable-agents",
@@ -293,6 +294,64 @@ test("save_source follows different YouTube channels separately and recognizes a
     app.store.sources.list().filter((row) => row.url?.includes("youtube.com")).length,
     2,
   );
+});
+
+test("resolve_youtube_channel uses Sandbase and passes a verified Atom URL to save_source", async (t) => {
+  const id = "UC08YjBHjjPFu8T1KbHGomnQ";
+  const handle = "https://www.youtube.com/@owainlewis";
+  const channelUrl = `https://www.youtube.com/channel/${id}`;
+  const atomUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${id}`;
+  const key = app.config.sandbaseKey;
+  app.config.sandbaseKey = "sandbase-test";
+  t.after(() => {
+    app.config.sandbaseKey = key;
+  });
+  let payload: unknown = { outputs: [{ data: { channel_id: id, channel_url: channelUrl } }] };
+  const post = t.mock.method(
+    app.http,
+    "postJson",
+    async (url: string, body: unknown, headers: Record<string, string>) => {
+      assert.equal(url, "https://api.sandbase.ai/v1/api/youtube/web/channel-id-v2");
+      assert.deepEqual(body, { channel_url: handle });
+      assert.equal(headers.authorization, "Bearer sandbase-test");
+      return { status: 200, url, headers: new Headers(), text: JSON.stringify(payload) };
+    },
+  );
+  const get = t.mock.method(app.http, "get", async (url: string) => {
+    assert.equal(url, atomUrl);
+    const text = '<feed xmlns="http://www.w3.org/2005/Atom"><title>Owain Lewis</title></feed>';
+    return { status: 200, url, headers: new Headers(), text };
+  });
+  const resolve = (url: string) =>
+    callTool(app.main, "resolve_youtube_channel", { channel_url: url });
+  const save = (url: string) =>
+    callTool(app.main, "save_source", { url, reason: "Follow this channel" });
+  const lookup = await resolve(`${handle}/videos?si=tracking`);
+  assert.equal(lookup.isError, false, lookup.text);
+  const result = JSON.parse(lookup.text);
+  assert.deepEqual(result, { channel_id: id, channel_url: channelUrl, atom_url: atomUrl });
+  assert.equal(app.store.sources.byUrl("atom", atomUrl), undefined);
+  assert.match((await save(result.atom_url)).text, /Saved source #\d+ Owain Lewis \(atom/);
+  const source = app.store.sources.byUrl("atom", atomUrl)!;
+  assert.equal(source.intervalMin, 360);
+
+  payload = [{ data: { channel_id: id, channel_url: channelUrl } }];
+  const repeated = await resolve(handle);
+  assert.equal(repeated.text, lookup.text);
+  assert.match((await save(result.atom_url)).text, new RegExp(`Already a source: #${source.id}`));
+  assert.equal((await resolve(channelUrl)).text, lookup.text);
+  assert.equal((await resolve("https://example.com/@owainlewis")).isError, true);
+  assert.equal(post.mock.calls.length, 2);
+  assert.equal(get.mock.calls.length, 1);
+
+  payload = { outputs: [{ data: { channel_id: "invalid" } }] };
+  const invalid = await resolve(handle);
+  assert.equal(invalid.isError, true);
+  assert.match(invalid.text, /valid YouTube channel ID/);
+  payload = { outputs: [{ data: { channel_id: id, channel_url: handle } }] };
+  const mismatch = await resolve(handle);
+  assert.equal(mismatch.isError, true);
+  assert.match(mismatch.text, /does not match/);
 });
 
 test("reader tools vote, label, edit keywords, open tabs and highlight cards the way the browser does", async () => {

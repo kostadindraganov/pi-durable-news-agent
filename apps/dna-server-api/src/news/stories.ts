@@ -4,6 +4,7 @@ import type { Item } from "../db/repos/news.ts";
 import { yes } from "@dna/jev";
 import { pageText } from "./page.ts";
 import {
+  DEFAULT_STORY_SHORTLIST,
   shortlist,
   storyAction,
   STORY_THRESHOLDS,
@@ -14,6 +15,12 @@ import {
 type StoryDeps = Pick<Deps, "store" | "judge" | "http" | "log" | "bus">;
 
 const RELATIONSHIP_REVIEW = "Story relationship uncertain";
+const SCREEN_ARTICLE_CHARS = 400;
+const MIN_SCREEN_REDUCTION = 1000;
+
+type Comparison =
+  | { action: StoryAction; verdict: StoryVerdict }
+  | { action: "different"; verdict: Pick<StoryVerdict, "same"> };
 
 export function needsRelationshipReview(item: Item): boolean {
   return item.lastError?.startsWith(RELATIONSHIP_REVIEW) ?? false;
@@ -46,12 +53,8 @@ export class StoryMatcher {
     };
   }
 
-  async compare(
-    candidate: Item,
-    other: Item,
-    sweepId?: number,
-  ): Promise<{ action: StoryAction; verdict: StoryVerdict }> {
-    const { store, judge } = this.deps;
+  async compare(candidate: Item, other: Item, sweepId?: number): Promise<Comparison> {
+    const { store, judge, log } = this.deps;
     const membership = store.news.membership(other.id);
     const members = membership
       ? store.news.storyMembers(membership.storyId).filter((i) => i.id !== candidate.id)
@@ -75,47 +78,86 @@ export class StoryMatcher {
         history_truncated: selected.length < members.length,
       },
     };
-    const hash = createHash("sha256").update(JSON.stringify(state)).digest("hex");
+    const stateJson = JSON.stringify(state);
+    const hash = createHash("sha256").update(stateJson).digest("hex");
     const version = judge.commands["same-story"].version;
+    const screenVersion = judge.commands["same-story-screen"].version;
+    const screenHash = `screen:${screenVersion}:${hash}`;
     const prior = store.db
-      .prepare(`SELECT answers_json FROM story_decisions
-      WHERE item_id=? AND other_item_id=? AND version=? AND evidence_hash=?`)
-      .get(candidate.id, other.id, version, hash) as any;
-    const verdict: StoryVerdict = prior
-      ? JSON.parse(prior.answers_json)
-      : await (async () => {
-          const result = await judge.run("same-story", state, { itemId: candidate.id, sweepId });
-          return Object.fromEntries(
-            ["same", "development", "covered", "addition", "sufficient"].map((k) => [
-              k,
-              yes(result.answers[k], k),
-            ]),
-          ) as unknown as StoryVerdict;
-        })();
+      .prepare(`SELECT evidence_hash, answers_json FROM story_decisions
+      WHERE item_id=? AND other_item_id=? AND version=? AND evidence_hash IN (?, ?)
+      ORDER BY (evidence_hash = ?) DESC LIMIT 1`)
+      .get(candidate.id, other.id, version, hash, screenHash, hash) as
+      | { evidence_hash: string; answers_json: string }
+      | undefined;
+    const save = (result: Comparison, evidenceHash: string, evidenceJson: string) => {
+      store.db
+        .prepare(`INSERT OR IGNORE INTO story_decisions
+        (item_id, other_item_id, version, evidence_hash, state_json, answers_json, action, sweep_id, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(
+          candidate.id,
+          other.id,
+          version,
+          evidenceHash,
+          evidenceJson,
+          JSON.stringify(result.verdict),
+          result.action,
+          sweepId ?? null,
+          new Date().toISOString(),
+        );
+      return result;
+    };
+    const ref = { itemId: candidate.id, sweepId };
+    if (prior?.evidence_hash === screenHash)
+      return { action: "different", verdict: JSON.parse(prior.answers_json) };
+    if (!prior && !state.existing.history_truncated) {
+      const shorten = <T extends { article_text: string }>(evidence: T) => ({
+        ...evidence,
+        article_text: evidence.article_text.slice(0, SCREEN_ARTICLE_CHARS),
+      });
+      const compact = {
+        candidate: shorten(state.candidate),
+        existing: { ...state.existing, developments: developments.map(shorten) },
+      };
+      const compactJson = JSON.stringify(compact);
+      if (stateJson.length - compactJson.length >= MIN_SCREEN_REDUCTION) {
+        let same: number | undefined;
+        try {
+          const result = await judge.run("same-story-screen", compact, ref);
+          same = yes(result.answers.same, "same");
+        } catch (error) {
+          log.warn("sweep.same_story_screen_failed", {
+            ...ref,
+            otherId: other.id,
+            error: String(error),
+          });
+        }
+        if (same !== undefined && same <= judge.policy("same-story-screen", "same_max", 0.05))
+          return save({ action: "different", verdict: { same } }, screenHash, compactJson);
+      }
+    }
+    let verdict: StoryVerdict;
+    if (prior) {
+      verdict = JSON.parse(prior.answers_json);
+    } else {
+      const { answers } = await judge.run("same-story", state, ref);
+      verdict = {
+        same: yes(answers.same, "same"),
+        development: yes(answers.development, "development"),
+        covered: yes(answers.covered, "covered"),
+        addition: yes(answers.addition, "addition"),
+        sufficient: yes(answers.sufficient, "sufficient"),
+      };
+    }
     const thresholds = Object.fromEntries(
       Object.entries(STORY_THRESHOLDS).map(([key, fallback]) => [
         key,
         judge.policy("same-story", key, fallback),
       ]),
     ) as typeof STORY_THRESHOLDS;
-    const action = storyAction(verdict, thresholds);
-    if (!prior)
-      store.db
-        .prepare(`INSERT INTO story_decisions
-      (item_id, other_item_id, version, evidence_hash, state_json, answers_json, action, sweep_id, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(
-          candidate.id,
-          other.id,
-          version,
-          hash,
-          JSON.stringify(state),
-          JSON.stringify(verdict),
-          action,
-          sweepId ?? null,
-          new Date().toISOString(),
-        );
-    return { action, verdict };
+    const result = { action: storyAction(verdict, thresholds), verdict };
+    return prior ? result : save(result, hash, stateJson);
   }
 
   publish(storyId: number) {
@@ -155,9 +197,13 @@ export class StoryMatcher {
     const existing = store.news.membership(item.id);
     if (existing && (!reconsider || store.news.storyMembers(existing.storyId).length > 1))
       return "new";
-    const options = shortlist(item, history, judge.policy("same-story", "shortlist", 12));
+    const options = shortlist(
+      item,
+      history,
+      judge.policy("same-story", "shortlist", DEFAULT_STORY_SHORTLIST),
+    );
     const seen = new Set<string>();
-    const matches: { other: Item; action: StoryAction; verdict: StoryVerdict }[] = [];
+    const matches: (Comparison & { other: Item })[] = [];
     let failed = false;
     // Compare a candidate with at most one representative per story, in bounded batches.
     const candidates = options.filter((other) => {

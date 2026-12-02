@@ -356,10 +356,10 @@ try {
   );
   const scheduleSelect = page.getByLabel("Sweep schedule");
   check(
-    (await scheduleSelect.inputValue()) === "5" &&
+    (await scheduleSelect.inputValue()) === "720" &&
       (await scheduleSelect.locator("option").allInnerTexts()).join(",") ===
         "Every minute,Every 5 min,Every 10 min,Every 15 min,Every 30 min,Every hour,Every 6 hours,Every 12 hours,Every 24 hours,Off",
-    "the top bar schedule shows every 5 minutes with the presets",
+    "the top bar schedule shows every 12 hours with the presets",
   );
   const cardsSelect = page.getByLabel("Cards per sweep");
   check((await cardsSelect.inputValue()) === "7", "the top bar shows 7 cards per sweep");

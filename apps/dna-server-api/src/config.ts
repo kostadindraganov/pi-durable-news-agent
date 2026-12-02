@@ -20,6 +20,7 @@ export interface Config {
   /** auto | web | fallback | firecrawl | fixture; SearchService warns on anything else and searches the web. */
   searchMode: string;
   firecrawlKey?: string;
+  sandbaseKey?: string;
   sweepCredits: number;
   dailyCredits: number;
   /** Topic keywords searched per sweep, heaviest and least recently searched first. */
@@ -74,6 +75,7 @@ export function loadConfig(argv = process.argv.slice(2), env = process.env): Con
       (searchMode === "fixture" ? "fixture" : "openrouter"),
     searchMode,
     firecrawlKey: env.FIRECRAWL_API_KEY?.trim() || undefined,
+    sandbaseKey: env.SANDBASE_API_KEY?.trim() || undefined,
     sweepCredits: int(env.DNA_FIRECRAWL_SWEEP_CREDITS, 5),
     dailyCredits: int(env.DNA_FIRECRAWL_DAILY_CREDITS, 40),
     sweepQueries: int(env.DNA_SWEEP_QUERIES, 15),

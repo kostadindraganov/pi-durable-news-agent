@@ -33,6 +33,7 @@ import {
 import { readTaste } from "./tools/read-taste.ts";
 import { reportFindings } from "./tools/report-findings.ts";
 import { researchItems } from "./tools/research-items.ts";
+import { resolveYouTubeChannelTool } from "./tools/resolve-youtube-channel.ts";
 import { runNewsSweep } from "./tools/run-news-sweep.ts";
 import { saveSource } from "./tools/save-source.ts";
 import { scrapeUrl } from "./tools/scrape-url.ts";
@@ -51,6 +52,7 @@ export const DESK_TOOLS = [
   "present_timeline",
   "ask_taste",
   "read_taste",
+  "resolve_youtube_channel",
   "save_source",
   "card_feedback",
   "edit_keyword",
@@ -173,6 +175,7 @@ export function createAgents(deps: Deps): Agents {
     presentTimeline(deps),
     askTaste(deps),
     readTaste(deps),
+    resolveYouTubeChannelTool(deps),
     saveSource(deps),
     cardFeedback(deps),
     editKeyword(deps),

@@ -21,6 +21,12 @@ test("a faux sweep gathers, gates, researches, classifies and presents, and the 
     assert.ok(sweep.gathered >= 8, `gathered ${sweep.gathered}`);
     assert.ok(sweep.kept < sweep.gathered, "jev rejected the off-topic and hype items");
     assert.deepEqual(sweep.audit?.missing, []);
+    const relevanceMin = app.judge.policy("relevance", "relevance_min", 0.5);
+    const screenedOut = app.store.news
+      .itemsForSweep(sweep.id, ["rejected"])
+      .filter((item) => item.relevance !== undefined && item.relevance < relevanceMin);
+    assert.ok(screenedOut.length > 0);
+    assert.ok(screenedOut.every((item) => item.worth === undefined));
 
     const cards = app.store.news.cards();
     const news = cards.filter((c) => c.kind === "news");

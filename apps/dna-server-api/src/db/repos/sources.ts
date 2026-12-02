@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import type { Source, SourceKind, SourceLead, SourceOrigin } from "@dna/sdk";
 import { bind, bool, type Db, nowIso, num, str } from "../db.ts";
 
+const DEFAULT_INTERVAL_MIN = 360;
+
 export const urlHash = (url: string) =>
   createHash("sha256").update(canonicalUrl(url)).digest("hex").slice(0, 32);
 
@@ -116,7 +118,7 @@ export class SourcesRepo {
           url: s.url ?? "",
           query: s.query ?? "",
           weight: s.weight ?? 1,
-          interval_min: s.interval_min ?? 15,
+          interval_min: s.interval_min ?? DEFAULT_INTERVAL_MIN,
           created_at: nowIso(),
         }),
       );
@@ -165,7 +167,7 @@ export class SourcesRepo {
           url: input.url ?? "",
           query: input.query ?? "",
           weight: input.weight ?? 1,
-          interval_min: input.intervalMin ?? 15,
+          interval_min: input.intervalMin ?? DEFAULT_INTERVAL_MIN,
           origin: input.origin ?? "user",
           reason: input.reason,
           created_at: nowIso(),

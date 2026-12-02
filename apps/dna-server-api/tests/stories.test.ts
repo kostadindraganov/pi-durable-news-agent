@@ -52,13 +52,21 @@ function setup() {
   const { store } = tmp;
   let calls = 0;
   let verdict = duplicate;
+  let screenSame = 0.9;
   let fail = false;
   const states: any[] = [];
+  const screens: any[] = [];
   const fixture = fixtureDecide();
   const judge = new Judge({
     store,
     dir: join(PROMPTS_DIR, "jev"),
     decide: async (state, questions, opts) => {
+      if (questions.same && !questions.covered) {
+        screens.push(state);
+        const result = await fixture(state, questions, opts);
+        result.answers = { same: { type: "noul", noul: screenSame } };
+        return result;
+      }
       calls++;
       if (fail) throw new Error("provider unavailable");
       states.push(state);
@@ -116,6 +124,10 @@ function setup() {
     item,
     card,
     states,
+    screens,
+    screenSame: (score: number) => {
+      screenSame = score;
+    },
     calls: () => calls,
     verdict: (v: StoryVerdict) => {
       verdict = v;
@@ -133,6 +145,18 @@ test("Scion headlines retrieve through excerpts and rare names below the old tit
     const b = s.item("Anthropic reportedly built Scion for AI-written code");
     const c = s.item("Anthropic builds in-house Git called Scion after code merges rise 12x");
     assert.deepEqual(new Set(shortlist(a, [b, c]).map((i) => i.id)), new Set([b.id, c.id]));
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("story matching compares a candidate with at most eight shortlisted stories per pass", async () => {
+  const s = setup();
+  try {
+    const candidate = s.item("Scion candidate");
+    const history = Array.from({ length: 12 }, (_, i) => s.item(`Scion publication ${i + 1}`));
+    await new StoryMatcher(s.deps).classify(candidate, history);
+    assert.equal(s.calls(), 8);
   } finally {
     s.cleanup();
   }
@@ -215,12 +239,30 @@ test("pair verdicts survive a new matcher and changed evidence invalidates the m
     await matcher.compare(b, a);
     await new StoryMatcher(s.deps).compare(b, a);
     assert.equal(s.calls(), 1);
+    assert.equal(s.screens.length, 1, "an ambiguous screen falls back once");
     await new StoryMatcher(s.deps).compare(
       { ...b, excerpt: "A correction: the figure is 12x, not 10x." },
       a,
     );
     assert.equal(s.calls(), 2);
     assert.equal((s.store.db.prepare("SELECT count(*) n FROM story_decisions").get() as any).n, 2);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("a confident different-story screen uses short excerpts and is cached without a full call", async () => {
+  const s = setup();
+  try {
+    const a = s.item("Scion introduced");
+    const b = s.item("A different release");
+    s.screenSame(0.01);
+    assert.equal((await new StoryMatcher(s.deps).compare(b, a)).action, "different");
+    assert.equal((await new StoryMatcher(s.deps).compare(b, a)).action, "different");
+    assert.equal(s.screens.length, 1);
+    assert.equal(s.screens[0].candidate.article_text.length, 400);
+    assert.equal(s.calls(), 0);
+    assert.deepEqual(s.store.news.reviewMatches(b.id), []);
   } finally {
     s.cleanup();
   }

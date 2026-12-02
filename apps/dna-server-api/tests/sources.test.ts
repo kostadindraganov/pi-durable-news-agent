@@ -128,7 +128,7 @@ test("three failures in a row disable a source", async () => {
   }
 });
 
-test("a sweep's feeds keep two weeks: older entries never come in, every default feed refreshes within 30 minutes", async () => {
+test("a sweep's feeds keep two weeks and seeded Atom feeds refresh every six hours", async () => {
   const { store, cleanup } = tempStore();
   try {
     const day = 86_400_000;
@@ -156,7 +156,11 @@ test("a sweep's feeds keep two weeks: older entries never come in, every default
       result.docs.map((d) => d.title),
       ["fresh", "thirteen-days"],
     );
-    assert.ok(store.sources.list().every((s) => s.intervalMin <= 30));
+    const sources = store.sources.list();
+    const atom = sources.filter((s) => s.kind === "atom");
+    assert.ok(atom.length > 0);
+    assert.ok(atom.every((s) => s.intervalMin === 360));
+    assert.ok(sources.filter((s) => s.kind !== "atom").every((s) => s.intervalMin <= 30));
     for (const term of ["leaderboard", "SWE-bench", "ARC-AGI", "reproducible"])
       assert.ok(store.taste.findKeyword("facts", term), `${term} is a Facts keyword`);
     for (const name of [

@@ -9,6 +9,7 @@ export interface StoryVerdict {
 }
 export type StoryAction = "different" | "duplicate" | "evidence" | "development" | "uncertain";
 export const STORY_THRESHOLDS = { same: 0.85, yes: 0.85, no: 0.2, sufficient: 0.8 };
+export const DEFAULT_STORY_SHORTLIST = 8;
 
 /** Suppression requires an affirmative coverage judgment and enough evidence. Conflicting answers stay open. */
 export function storyAction(v: StoryVerdict, t = STORY_THRESHOLDS): StoryAction {
@@ -34,7 +35,7 @@ const words = (s: string) =>
   );
 
 /** Title overlap is a retrieval signal only. Excerpts and rare entity names recover differently worded reports. */
-export function shortlist(candidate: Item, others: Item[], limit = 12): Item[] {
+export function shortlist(candidate: Item, others: Item[], limit = DEFAULT_STORY_SHORTLIST): Item[] {
   const query = words(`${candidate.title} ${candidate.excerpt ?? ""}`);
   const docs = others
     .filter((i) => i.id !== candidate.id)

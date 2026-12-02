@@ -33,6 +33,7 @@ export const JEV_COMMANDS = [
   "importance",
 ] as const;
 export type JevCommandName = (typeof JEV_COMMANDS)[number];
+type JudgeCommandName = JevCommandName | "same-story-screen";
 
 export interface JudgeRef extends CallRef {
   itemId?: number;
@@ -55,13 +56,13 @@ export class Judge {
     this.commands = Object.fromEntries(
       listCommands(deps.dir).map((name) => [name, loadCommand(name, deps.dir)]),
     );
-    for (const name of JEV_COMMANDS)
+    for (const name of [...JEV_COMMANDS, "same-story-screen"])
       if (!this.commands[name])
         throw new Error(`Missing jev command ${join(deps.dir, name, "command.json")}`);
     this.ledger = new JevLedger();
   }
 
-  policy<T>(name: JevCommandName, key: string, fallback: T): T {
+  policy<T>(name: JudgeCommandName, key: string, fallback: T): T {
     return (this.commands[name].policy[key] as T) ?? fallback;
   }
 
@@ -70,7 +71,7 @@ export class Judge {
   }
 
   /** Run one command by name, recording the call whether it succeeds or fails. */
-  async run(name: JevCommandName, vars: Vars, ref: JudgeRef = {}): Promise<SystemOneResult> {
+  async run(name: JudgeCommandName, vars: Vars, ref: JudgeRef = {}): Promise<SystemOneResult> {
     const cmd = this.commands[name];
     try {
       const { result, rendered } = await runCommand(cmd, vars, this.deps.decide);

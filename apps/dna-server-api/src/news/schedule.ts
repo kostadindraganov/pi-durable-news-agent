@@ -5,7 +5,7 @@ import type { Store } from "../db/store.ts";
 
 export const SCHEDULE_PRESETS = [1, 5, 10, 15, 30, 60, 360, 720, 1440] as const;
 /** Scheduled sweeps run this often until the reader picks another preset. */
-export const DEFAULT_EVERY = 5;
+export const DEFAULT_EVERY = 720;
 /** The most cards one sweep presents until the reader picks another number. */
 export const DEFAULT_CARDS = 7;
 export const MAX_CARDS = 30;
@@ -31,9 +31,10 @@ export class Schedule {
     return tickMinutes(this.deps.cronSchedule);
   }
 
-  /** Intervals this device's tick can keep: multiples of the tick. */
+  /** Offer the default on every device. Other presets align with the cron tick. */
   presets(): number[] {
-    return SCHEDULE_PRESETS.filter((m) => m >= this.tick && m % this.tick === 0);
+    const tick = this.tick;
+    return SCHEDULE_PRESETS.filter((m) => m === DEFAULT_EVERY || (m >= tick && m % tick === 0));
   }
 
   private setting(): ScheduleSetting {
@@ -43,9 +44,7 @@ export class Schedule {
   /** Minutes between sweeps, or null when scheduled sweeps are off. */
   every(): number | null {
     const saved = this.setting().everyMinutes;
-    return saved !== undefined
-      ? saved
-      : (this.presets().find((m) => m >= DEFAULT_EVERY) ?? this.tick);
+    return saved === undefined ? DEFAULT_EVERY : saved;
   }
 
   /** The most cards one sweep presents. */

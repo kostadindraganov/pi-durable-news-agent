@@ -293,18 +293,22 @@ export function createSweepTask(deps: Deps) {
           await runParallel(chunk, 5, async (item) => {
             if (item.relevance !== undefined && item.worth !== undefined) return;
             try {
-              const [rel, worth] = await Promise.all([
-                judge.relevance(item, { sweepId }),
-                judge.worth(item, { sweepId }),
-              ]);
-              const passed = rel.relevance >= relevanceMin && worth.worth >= worthMin;
+              const rel =
+                item.relevance === undefined
+                  ? await judge.relevance(item, { sweepId })
+                  : { relevance: item.relevance, matchedTopic: item.matchedTopic };
               store.news.updateItem(item.id, {
                 relevance: rel.relevance,
                 matchedTopic: rel.matchedTopic,
+                ...(rel.relevance < relevanceMin ? { status: "rejected" as const } : {}),
+              });
+              if (rel.relevance < relevanceMin) return;
+              const worth = await judge.worth(item, { sweepId });
+              store.news.updateItem(item.id, {
                 worth: worth.worth,
                 novelty: worth.novelty,
                 attention: judge.preAttention(rel.relevance, worth.worth, worth.novelty),
-                status: passed ? "candidate" : "rejected",
+                status: worth.worth >= worthMin ? "candidate" : "rejected",
               });
             } catch (error) {
               store.news.failItem(item.id, String(error));

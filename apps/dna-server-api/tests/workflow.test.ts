@@ -70,7 +70,7 @@ test("a body without requestId is 400", async () => {
 
 test("the schedule: presets for a 1 minute tick, PATCH a preset or off, and an off schedule skips scheduled ticks", async () => {
   const start = await s.client.schedule();
-  assert.equal(start.everyMinutes, 5);
+  assert.equal(start.everyMinutes, 720);
   assert.equal(start.tickMinutes, 1);
   assert.deepEqual(start.presets, [1, 5, 10, 15, 30, 60, 360, 720, 1440]);
   assert.ok(start.nextSweepAt);

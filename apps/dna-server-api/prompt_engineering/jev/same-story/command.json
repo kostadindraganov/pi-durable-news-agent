@@ -54,6 +54,6 @@
     "no": 0.2,
     "sufficient": 0.8,
     "history_days": 14,
-    "shortlist": 12
+    "shortlist": 8
   }
 }
