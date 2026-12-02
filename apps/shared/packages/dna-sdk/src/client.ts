@@ -8,6 +8,7 @@ import type {
   CompactionBody,
   CompactionState,
   FeedbackBody,
+  FirecrawlProviderInput,
   FeedbackResult,
   Frame,
   Info,
@@ -21,6 +22,8 @@ import type {
   RunDetail,
   RunSummary,
   SendMessageBody,
+  ProviderInput,
+  ProviderSettings,
   ReadRetention,
   ReadRetentionDays,
   ScheduleState,
@@ -298,6 +301,15 @@ export class DnaClient {
   }
 
   // ------------------------------------------------------------ settings
+  providers() {
+    return this.call<ProviderSettings>("providers.get");
+  }
+  setProvider(body: ProviderInput | FirecrawlProviderInput) {
+    return this.call<ProviderSettings>("providers.set", { body });
+  }
+  testProvider(body: ProviderInput) {
+    return this.call<{ ok: true; model: string }>("providers.test", { body, timeoutMs: 35_000 });
+  }
   configure(body: AgentConfigBody) {
     return this.call<AgentState>("agent.config", { body });
   }

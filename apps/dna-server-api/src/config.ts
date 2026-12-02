@@ -33,6 +33,7 @@ export interface Config {
   imageQuality: string;
   openaiKey?: string;
   openRouterKey?: string;
+  typesafeKey?: string;
   cronSchedule: string;
   clientToken: string;
   cronToken: string;
@@ -85,6 +86,7 @@ export function loadConfig(argv = process.argv.slice(2), env = process.env): Con
     imageModel: env.DNA_IMAGE_MODEL ?? "gpt-image-2.5-flare",
     imageQuality: env.DNA_IMAGE_QUALITY ?? "low",
     openRouterKey: env.OPENROUTER_API_KEY?.trim() || undefined,
+    typesafeKey: env.TYPESAFE_API_KEY?.trim() || undefined,
     openaiKey: env.OPENAI_API_KEY?.trim() || undefined,
     cronSchedule: env.DNA_CRON_SCHEDULE ?? "* * * * *",
     clientToken: env.DNA_CLIENT_TOKEN?.trim() ?? "",

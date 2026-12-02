@@ -4,8 +4,12 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Conversation, SubmissionId } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord";
-import { JevClient, type Decide } from "@dna/jev";
-import type { CompactionState } from "@dna/sdk";
+import type {
+  CompactionState,
+  FirecrawlProviderInput,
+  ProviderInput,
+  ProviderSettings,
+} from "@dna/sdk";
 import {
   createModelCatalog,
   DEFAULT_POINTS,
@@ -18,6 +22,7 @@ import {
   toPolicy,
   type CompactionPoints,
   type DurableHarness,
+  type ModelCatalog,
 } from "@dna/durable-agent";
 import { createLogger, type Logger } from "@dna/sdk/node";
 import { createAgents, type Agents } from "./agents/index.ts";
@@ -26,9 +31,11 @@ import type { Config } from "./config.ts";
 import { openStore } from "./db/store.ts";
 import type { Deps } from "./deps.ts";
 import { Bus } from "./events.ts";
+import { ApiFault, invalid } from "./errors.ts";
+import { Providers } from "./providers.ts";
 import { deepResearchSetting, setDeepResearch } from "./news/deep-research.ts";
 import { Dates } from "./news/dates.ts";
-import { fixtureDecide, fixtureHttp } from "./news/fixtures.ts";
+import { fixtureHttp } from "./news/fixtures.ts";
 import { Judge } from "./news/hfs.ts";
 import { liveHttp } from "./news/http.ts";
 import { Images } from "./news/images.ts";
@@ -45,6 +52,10 @@ export interface CompactionSetting {
 
 export interface App extends Deps {
   harness: DurableHarness;
+  providerSettings(): Promise<ProviderSettings>;
+  setProvider(input: ProviderInput | FirecrawlProviderInput): Promise<ProviderSettings>;
+  testProvider(input: ProviderInput): Promise<{ ok: true; model: string }>;
+  withModelSettings<T>(change: () => Promise<T>): Promise<T>;
   ctx: Context;
   agents: Agents;
   main: Conversation;
@@ -60,33 +71,52 @@ export interface App extends Deps {
   close(): Promise<void>;
 }
 
-function decideFor(config: Config): Decide {
-  if (config.jevBackend === "fixture") return fixtureDecide();
-  const client =
-    config.jevBackend === "auto" ? new JevClient() : new JevClient({ provider: config.jevBackend });
-  return (state, questions, opts) => client.systemOne(state, questions, opts);
-}
-
 export async function openApp(config: Config, options: { log?: Logger } = {}): Promise<App> {
   mkdirSync(config.dataDir, { recursive: true });
   const log = options.log ?? createLogger("api").child({ device: config.device });
+  const providers = new Providers(config);
   const store = openStore(config.dataDir, config.configDir);
   const http = config.searchMode === "fixture" ? fixtureHttp() : liveHttp(log);
+  const openRouterKey =
+    providers.llm?.provider === "openrouter"
+      ? (providers.llm.apiKey ?? config.openRouterKey)
+      : config.openRouterKey;
   const openRouterModels =
-    config.provider === "openrouter" && config.openRouterKey
-      ? await fetchFreeOpenRouterModels(config.openRouterKey).catch((error) => {
+    (providers.llm?.provider ?? config.provider) === "openrouter" && openRouterKey
+      ? await fetchFreeOpenRouterModels(openRouterKey).catch((error) => {
           log.warn("models.discovery_failed", { error: String(error) });
           return undefined;
         })
       : undefined;
-  const catalog = createModelCatalog({
+  const defaults = createModelCatalog({
+    apiKey: config.openRouterKey,
     openRouterModels,
     provider: config.provider,
     installFaux: (models) => installScriptedFaux(models, fauxRules()),
     defaultModel: config.provider === "faux" ? undefined : config.model,
   });
+  let activeCatalog = providers.llm
+    ? providers.catalog(await providers.discoverLlmLimits(providers.llm), openRouterModels)
+    : defaults;
+  const models = defaults.models;
+  function register(next: ModelCatalog) {
+    for (const provider of next.models.getProviders()) models.setProvider(provider);
+  }
+  register(activeCatalog);
+  const catalog: ModelCatalog = {
+    models,
+    get provider() {
+      return activeCatalog.provider;
+    },
+    get defaultModel() {
+      return activeCatalog.defaultModel;
+    },
+    list: () => activeCatalog.list(),
+    ref: (id) => activeCatalog.ref(id),
+    info: (id) => activeCatalog.info(id),
+  };
   const judge = new Judge({
-    decide: decideFor(config),
+    decide: providers.runJev,
     store,
     log,
     dir: join(config.promptsDir, "jev"),
@@ -95,7 +125,7 @@ export async function openApp(config: Config, options: { log?: Logger } = {}): P
     { http, store, log },
     {
       mode: config.searchMode,
-      firecrawlKey: config.firecrawlKey,
+      firecrawlKey: providers.firecrawlKey,
       sweepCap: config.sweepCredits,
       dailyCap: config.dailyCredits,
     },
@@ -113,7 +143,7 @@ export async function openApp(config: Config, options: { log?: Logger } = {}): P
   });
   const bus = new Bus();
   const quick = new Quick({ catalog, store, log });
-  if (config.provider === "openrouter") {
+  if (catalog.provider !== "faux") {
     const { modelId } = catalog.defaultModel;
     if (!catalog.info(quick.setting().model)) quick.set({ model: modelId });
     if (!catalog.info(deepResearchSetting(store).model))
@@ -130,6 +160,10 @@ export async function openApp(config: Config, options: { log?: Logger } = {}): P
     images,
     http,
     catalog,
+    researchModel: () =>
+      !providers.llm && catalog.provider !== "faux" && catalog.info(config.researchModel)
+        ? config.researchModel
+        : catalog.defaultModel.modelId,
     quick,
     dates,
     schedule: new Schedule({ store, cronSchedule: config.cronSchedule }),
@@ -156,7 +190,7 @@ export async function openApp(config: Config, options: { log?: Logger } = {}): P
   });
   const savedModel = (await main.agent(ctx)).model;
   if (
-    config.provider === "openrouter" &&
+    catalog.provider !== "faux" &&
     (!savedModel || savedModel.provider !== catalog.provider || !catalog.info(savedModel.modelId))
   ) {
     await main.configure({ model: catalog.defaultModel }, ctx);
@@ -195,18 +229,95 @@ export async function openApp(config: Config, options: { log?: Logger } = {}): P
   }, 60_000);
   stallTimer.unref();
 
+  const initialModel = (await mainModel()).id;
   log.info("app.opened", {
     device: config.device,
-    provider: config.provider,
-    model: (await mainModel()).id,
+    provider: catalog.provider,
+    model: initialModel,
     searchMode: search.mode,
-    jev: config.jevBackend,
+    jev: providers.settings(initialModel).jev.provider,
     dataDir: config.dataDir,
     mainConversation: main.id,
   });
 
-  return {
+  let applyingModelSettings = false;
+  async function withModelSettings<T>(change: () => Promise<T>): Promise<T> {
+    if (applyingModelSettings)
+      throw new ApiFault("busy", "Another model settings change is in progress.");
+    applyingModelSettings = true;
+    try {
+      return await change();
+    } finally {
+      applyingModelSettings = false;
+    }
+  }
+
+  let applyingFirecrawlSettings = false;
+  const providerSettings = async () => providers.settings((await mainModel()).id);
+  const app: App = {
     ...deps,
+    providerSettings,
+    withModelSettings,
+    testProvider: (input) => providers.test(providers.prepare(input)),
+    async setProvider(input) {
+      if (input.kind === "firecrawl") {
+        if (applyingFirecrawlSettings)
+          throw new ApiFault("busy", "Another Firecrawl settings change is in progress.");
+        if (input.apiKey !== null && !/^[!-~]+$/.test(input.apiKey))
+          throw invalid("Enter a valid Firecrawl API key.");
+        applyingFirecrawlSettings = true;
+        try {
+          const credits = input.apiKey
+            ? await search.verifyFirecrawlKey(input.apiKey).catch(() => {
+                throw new ApiFault(
+                  "unavailable",
+                  "Could not read the Firecrawl balance. Check the API key and try again.",
+                );
+              })
+            : undefined;
+          providers.saveFirecrawl(input.apiKey);
+          search.configureFirecrawl(providers.firecrawlKey, credits);
+          return providerSettings();
+        } finally {
+          applyingFirecrawlSettings = false;
+        }
+      }
+      if (input.kind === "jev") {
+        providers.save(providers.prepare(input));
+        return providerSettings();
+      }
+      return withModelSettings(async () => {
+        const profile = await providers.discoverLlmLimits(providers.prepare(input));
+        const next = providers.catalog(profile, openRouterModels);
+        const graph = await harness.harness.taskGraph(ctx);
+        try {
+          if (Object.keys(graph.value.tasks).length)
+            throw new ApiFault(
+              "busy",
+              "Wait for the agent to finish before changing the LLM provider.",
+            );
+        } finally {
+          graph.dispose();
+        }
+        const previous = activeCatalog;
+        const previousModel = (await main.agent(ctx)).model;
+        register(next);
+        try {
+          await main.configure({ model: next.defaultModel }, ctx);
+          providers.save(profile);
+        } catch (error) {
+          register(previous);
+          await main.configure({ model: previousModel ?? previous.defaultModel }, ctx);
+          throw error;
+        }
+        activeCatalog = next;
+        quick.set({ model: profile.model });
+        setDeepResearch(store, log, { model: profile.model });
+        store.settings.set("model", profile.model);
+        await app.refreshModel();
+        return providerSettings();
+      });
+    },
     harness,
     ctx,
     agents,
@@ -246,4 +357,5 @@ export async function openApp(config: Config, options: { log?: Logger } = {}): P
       log.info("app.closed", {});
     },
   };
+  return app;
 }

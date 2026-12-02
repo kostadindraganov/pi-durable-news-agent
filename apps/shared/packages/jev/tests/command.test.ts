@@ -36,13 +36,14 @@ const SAMPLE = {
   claims: ["Task records carry startedAt", "It ships a GUI"],
 };
 
-test("all six commands load, render and validate", () => {
+test("all Jev commands load, render and validate", () => {
   assert.deepEqual(listCommands(DIR), [
     "claim-support",
     "hfs",
     "importance",
     "relevance",
     "same-story",
+    "same-story-screen",
     "worth-attention",
   ]);
   for (const name of listCommands(DIR)) {

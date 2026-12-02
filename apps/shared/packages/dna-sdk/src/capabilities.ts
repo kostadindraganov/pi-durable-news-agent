@@ -42,7 +42,10 @@ export const CAPABILITIES = {
     routes: ["stream", "agent.transcript"],
   },
   "chat.abort": { summary: "Stop the current run", routes: ["agent.abort"] },
-  "agent.model": { summary: "Pick the model", routes: ["agent.config", "info"] },
+  "agent.model": {
+    summary: "Pick the model",
+    routes: ["agent.config", "info", "providers.get", "providers.set", "providers.test"],
+  },
   "agent.thinking": { summary: "Pick the thinking level", routes: ["agent.config"] },
   "agent.tools": {
     summary: "See every tool the agent has: definition, params and return",

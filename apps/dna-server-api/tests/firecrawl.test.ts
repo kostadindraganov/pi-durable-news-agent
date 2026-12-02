@@ -76,7 +76,7 @@ test("search sends the v2 body, logs credits, and scrape caches the article", as
   }
 });
 
-test("the sweep cap switches to web search and logs it", async () => {
+test("paid search reduces the per-source result limit to fit the sweep budget", async () => {
   const { store, cleanup } = tempStore();
   try {
     const sweep = store.sweeps.create({ requestId: "t1", trigger: "test", status: "running" });
@@ -85,13 +85,18 @@ test("the sweep cap switches to web search and logs it", async () => {
       { http: rec.http, store },
       { mode: "fixture", sweepCap: 5, dailyCap: 40 },
     );
-    const first = await search.search("durable agents", { sweepId: sweep.id });
-    const second = await search.search("coding agents", { sweepId: sweep.id });
+    const first = await search.search("durable agents", { sweepId: sweep.id }, { limit: 25 });
+    const second = await search.search("coding agents", { sweepId: sweep.id }, { limit: 25 });
+    const third = await search.search("web only", { sweepId: sweep.id }, { limit: 25 });
     assert.equal(first.via, "firecrawl");
-    assert.equal(second.via, "web", "2 used, 3 left, a search reserves 4");
-    assert.equal(rec.posts.length, 1);
+    assert.equal(second.via, "firecrawl");
+    assert.equal(third.via, "web");
+    assert.deepEqual(
+      rec.posts.map((post) => post.body.limit),
+      [10, 5],
+    );
     assert.ok(rec.gets.some((u) => u.includes("hn.algolia.com")));
-    assert.equal(search.budget(sweep.id).sweepUsed, 2);
+    assert.equal(search.budget(sweep.id).sweepUsed, 4);
   } finally {
     cleanup();
   }

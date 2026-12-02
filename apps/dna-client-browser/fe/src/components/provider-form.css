@@ -1,0 +1,41 @@
+.provider-form + .provider-form {
+  margin-top: 20px;
+}
+fieldset {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+legend {
+  padding: 0 6px;
+  font-weight: 600;
+}
+label {
+  display: grid;
+  gap: 5px;
+}
+label input:not([type="checkbox"]),
+select {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+  color: inherit;
+  font: inherit;
+}
+.provider-clear,
+.provider-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.provider-form p {
+  margin: 8px 0 0;
+}
+.provider-form [role="alert"] {
+  color: var(--bad);
+}

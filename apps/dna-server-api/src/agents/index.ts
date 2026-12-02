@@ -137,10 +137,7 @@ export function createAgents(deps: Deps): Agents {
     hooks: [allowOnly("news-researcher", RESEARCHER_TOOLS)],
   });
   const researcher = (): AgentChange => ({
-    model:
-      deps.catalog.info(deps.config.researchModel) && deps.catalog.provider !== "faux"
-        ? deps.catalog.ref(deps.config.researchModel)
-        : deps.catalog.defaultModel,
+    model: deps.catalog.ref(deps.researchModel()),
     thinkingLevel: "low",
     extensions: [newsResearcher, observe],
   });
