@@ -30,7 +30,10 @@ test("SSE frames reduce to the same transcript as /v1/agent/transcript, and feed
       await new Promise((r) => setTimeout(r, 50));
     }
   };
-  await until(() => agent.state.ready, "the snapshot");
+  await until(
+    () => agent.state.ready && feed.state.agent !== undefined,
+    "the snapshot and agent state",
+  );
   assert.equal(frames[0].type, "hello");
   assert.ok(frames.some((f) => f.type === "agent.state"));
 
@@ -45,7 +48,10 @@ test("SSE frames reduce to the same transcript as /v1/agent/transcript, and feed
   await idle(s.client);
   const transcript = await s.client.transcript();
   await until(
-    () => !agent.state.running && agent.state.items.length === transcript.items!.length,
+    () =>
+      !agent.state.running &&
+      agent.state.items.length === transcript.items!.length &&
+      feed.state.agent?.busy === false,
     "the stream to catch up",
   );
   assert.deepEqual(comparable(agent.state.items), comparable(transcript.items!));

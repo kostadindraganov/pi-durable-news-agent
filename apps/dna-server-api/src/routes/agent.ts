@@ -14,7 +14,16 @@ import { agentState } from "../agent-state.ts";
 import { DEEP_THINKING, MAX_DEEP_RESEARCHERS, setDeepResearch } from "../news/deep-research.ts";
 import { toolParams } from "../news/tool-params.ts";
 import { ApiFault, invalid, notFound, optInt } from "../errors.ts";
-import { bodyOf, bool, num, oneOf, str, type Handlers, type RouteDeps } from "./types.ts";
+import {
+  bodyOf,
+  bool,
+  num,
+  oneOf,
+  str,
+  type Handler,
+  type Handlers,
+  type RouteDeps,
+} from "./types.ts";
 
 const THINKING = ["off", "minimal", "low", "medium", "high"] as const;
 
@@ -104,10 +113,15 @@ export function agentRoutes({
     return [...byName.values()];
   })();
 
+  const withModelSettings =
+    (handler: Handler): Handler =>
+    (req, res) =>
+      app.withModelSettings(async () => handler(req, res));
+
   return {
     "agent.tools": (_req, res) => res.json(tools),
     "agent.get": async (_req, res) => res.json(await agentState(app)),
-    "agent.config": async (req, res) => {
+    "agent.config": withModelSettings(async (req, res) => {
       const body = bodyOf(req);
       const model = str(body, "model", { max: 120, optional: true });
       const thinkingLevel = oneOf(body.thinkingLevel, "thinkingLevel", THINKING, true);
@@ -170,7 +184,7 @@ export function agentRoutes({
       }
       app.log.info("agent.configured", { model, thinkingLevel });
       res.json(await agentState(app));
-    },
+    }),
     "agent.compaction.get": (_req, res) => res.json(app.compactionState()),
     "agent.compaction.set": (req, res) => {
       const body = bodyOf(req);

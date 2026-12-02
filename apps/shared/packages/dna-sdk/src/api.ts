@@ -297,7 +297,13 @@ export interface Info {
   defaultModel: string;
   cronSchedule: string;
   nextSweepAt?: string;
-  firecrawl?: { creditsToday: number; dailyCap: number; sweepCap: number; creditsLeft?: number };
+  firecrawl?: {
+    creditsToday: number;
+    dailyCap: number;
+    sweepCap: number;
+    creditsLeft?: number;
+    configured?: boolean;
+  };
   /** Each search engine since the API started: answers, failures, and the cooldown after a failure. */
   search?: { engines: SearchEngineHealth[] };
 }
@@ -594,6 +600,42 @@ export interface FeedbackResult {
   changed: { id: number; term: string; kind: string; from: number; to: number }[];
   /** Sites this upvote left for the next sweep to save as sources. */
   leads?: SourceLead[];
+}
+
+export const LLM_PROVIDERS = ["openrouter", "custom", "openai-compatible"] as const;
+export const JEV_PROVIDERS = ["openrouter", "typesafe", "custom"] as const;
+
+export type ProviderInput = (
+  | { kind: "llm"; provider: (typeof LLM_PROVIDERS)[number] }
+  | { kind: "jev"; provider: (typeof JEV_PROVIDERS)[number] }
+) & {
+  model: string;
+  endpoint?: string;
+  /** Omit to keep the current credential. Send null to clear the saved credential. */
+  apiKey?: string | null;
+};
+
+export interface FirecrawlProviderInput {
+  kind: "firecrawl";
+  /** Send null to remove the override and use the server configuration. */
+  apiKey: string | null;
+}
+
+export interface FirecrawlProviderStatus {
+  hasApiKey: boolean;
+  hasSavedApiKey: boolean;
+}
+
+export interface ProviderStatus extends FirecrawlProviderStatus {
+  provider: string;
+  model: string;
+  endpoint?: string;
+}
+
+export interface ProviderSettings {
+  llm: ProviderStatus;
+  jev: ProviderStatus;
+  firecrawl: FirecrawlProviderStatus;
 }
 
 export interface AgentConfigBody {

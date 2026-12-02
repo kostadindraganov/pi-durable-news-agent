@@ -13,6 +13,7 @@ import {
 } from "@dna/sdk";
 import JsonView from "./JsonView.vue";
 import LoadingRows from "./LoadingRows.vue";
+import ProviderSettings from "./ProviderSettings.vue";
 import { api, attempt, info, onFrame, refreshInfo, ui } from "../client/store";
 import { clean } from "../client/text";
 
@@ -26,7 +27,7 @@ const SOURCE_KINDS: SourceKind[] = [
   "github_releases",
   "web_page",
 ];
-const tab = ref<"keywords" | "sources" | "search" | "taste" | "tools">("keywords");
+const tab = ref<"keywords" | "sources" | "search" | "taste" | "tools" | "providers">("keywords");
 const tools = ref<ToolInfo[]>();
 async function openTools() {
   tab.value = "tools";
@@ -115,7 +116,7 @@ async function removeSource(s: Source) {
           <X :size="18" />
         </button>
       </header>
-      <div class="tabs">
+      <div class="tabs settings-tabs">
         <button
           class="tab"
           :class="{ on: tab === 'keywords' }"
@@ -151,8 +152,12 @@ async function removeSource(s: Source) {
         >
           Tools
         </button>
+        <button class="tab" :class="{ on: tab === 'providers' }" @click="tab = 'providers'">
+          Providers
+        </button>
       </div>
-      <div v-if="tab === 'tools'" class="drawer-body tools-body">
+      <ProviderSettings v-if="tab === 'providers'" />
+      <div v-else-if="tab === 'tools'" class="drawer-body tools-body">
         <p class="muted small">
           Every tool the agents can call, as the model sees it. Required parameters are marked.
         </p>
@@ -334,3 +339,10 @@ async function removeSource(s: Source) {
     </section>
   </div>
 </template>
+
+<style scoped>
+.settings-tabs {
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+</style>

@@ -15,9 +15,8 @@ import {
   runChain,
   WEB_CHAIN,
   webSearch,
-  type Engine,
 } from "./web.ts";
-import { FirecrawlClient } from "./firecrawl.ts";
+import { FirecrawlClient, searchCreditsForLimit, searchLimitForCredits } from "./firecrawl.ts";
 
 /** web: free search and direct URLs (the default). firecrawl: opt in with DNA_SEARCH_MODE=firecrawl. */
 export type SearchMode = "firecrawl" | "web" | "fixture";
@@ -80,8 +79,7 @@ export function modeWarning(mode: string, key?: string): string | undefined {
   return undefined;
 }
 
-/** What one call costs: a web plus news search reports 4 credits, a scrape 1. */
-export const SEARCH_CREDITS = 4;
+/** A standard page scrape reserves one credit. */
 export const SCRAPE_CREDITS = 1;
 
 /** Firecrawl's date filter: a day, a week, a month or a year; none means any date. */
@@ -95,29 +93,53 @@ function firecrawlWindow(hours?: number): string | undefined {
 }
 
 export class SearchService {
-  readonly mode: SearchMode;
+  private key?: string;
+  private creditCache?: { at: number; value: Promise<number | undefined> };
+  get mode(): SearchMode {
+    return resolveMode(this.options.mode, this.key);
+  }
+
+  get firecrawlConfigured(): boolean {
+    return !!this.key;
+  }
   private readonly pending = { daily: 0, bySweep: new Map<number, number>() };
-  private readonly firecrawl?: FirecrawlClient;
+  private firecrawl?: FirecrawlClient;
   /** Firecrawl for hyper_fetch and deep research: on whenever FIRECRAWL_API_KEY is set, in any search mode. */
-  private readonly hyper?: FirecrawlClient;
+  private hyper?: FirecrawlClient;
   private readonly health: EngineHealth;
 
   constructor(
     private readonly deps: { http: Http; store: Store; log?: Logger },
     private readonly options: SearchOptions,
   ) {
-    this.mode = resolveMode(options.mode, options.firecrawlKey);
+    this.health = new EngineHealth(["bing-news", "google-news", "hn", "bing-web", "duckduckgo"]);
+    this.configureFirecrawl(options.firecrawlKey);
     const warning = modeWarning(options.mode, options.firecrawlKey);
     if (warning) deps.log?.warn("search.mode", { warning, mode: this.mode });
-    if (this.mode === "fixture") this.firecrawl = new FirecrawlClient(deps.http, "fixture");
-    else if (this.mode === "firecrawl" && options.firecrawlKey)
-      this.firecrawl = new FirecrawlClient(deps.http, options.firecrawlKey);
-    if (options.firecrawlKey)
-      this.hyper = this.firecrawl ?? new FirecrawlClient(deps.http, options.firecrawlKey);
-    const engines: Engine[] = ["bing-news", "google-news", "hn", "bing-web", "duckduckgo"];
-    this.health = new EngineHealth(
-      this.firecrawl || this.hyper ? ["firecrawl", ...engines] : engines,
-    );
+  }
+
+  configureFirecrawl(key?: string, credits?: number) {
+    this.key = key;
+    this.firecrawl =
+      this.mode === "fixture"
+        ? new FirecrawlClient(this.deps.http, "fixture")
+        : this.mode === "firecrawl" && key
+          ? new FirecrawlClient(this.deps.http, key)
+          : undefined;
+    this.hyper = key
+      ? this.mode === "firecrawl"
+        ? this.firecrawl
+        : new FirecrawlClient(this.deps.http, key)
+      : undefined;
+    this.creditCache =
+      credits === undefined ? undefined : { at: Date.now(), value: Promise.resolve(credits) };
+    this.health.reset("firecrawl", !!(this.firecrawl || this.hyper));
+  }
+
+  async verifyFirecrawlKey(key: string) {
+    const credits = await new FirecrawlClient(this.deps.http, key).creditsLeft();
+    if (credits === undefined) throw new Error("Firecrawl returned no credit balance");
+    return credits;
   }
 
   /** Firecrawl scrapes hyper_fetch pages when FIRECRAWL_API_KEY is set; without it they are fetched directly. */
@@ -151,20 +173,26 @@ export class SearchService {
     };
   }
 
-  /**
-   * Reserve credits before a call, so parallel calls (research subagents scrape at once) cannot all pass the same
-   * check. Returns the release, or undefined when the sweep or daily cap would be crossed.
-   */
-  private reserve(call: CallRef, credits: number): (() => void) | undefined {
-    if (!this.firecrawl) return undefined;
+  private allowance(call: CallRef) {
     const budget = this.budget(call.sweepId);
     const sweepPending = call.sweepId ? (this.pending.bySweep.get(call.sweepId) ?? 0) : 0;
     const available = Math.min(
       budget.sweepCap - budget.sweepUsed - sweepPending,
       budget.dailyCap - budget.dailyUsed - this.pending.daily,
     );
+    return { budget, sweepPending, available };
+  }
+
+  /** Reserve before the request so concurrent searches and scrapes share the same budget. */
+  private reserve(
+    call: CallRef,
+    credits: number,
+    allowance?: ReturnType<SearchService["allowance"]>,
+  ): (() => void) | undefined {
+    if (!this.firecrawl) return undefined;
+    const { available, budget, sweepPending } = allowance ?? this.allowance(call);
     if (available < credits) {
-      this.deps.log?.warn("firecrawl.budget_exhausted", {
+      this.deps.log?.debug("firecrawl.budget_exhausted", {
         ...call,
         ...budget,
         pending: this.pending.daily,
@@ -191,16 +219,19 @@ export class SearchService {
     options: { limit?: number; hours?: number } = {},
   ): Promise<SearchResult> {
     const limit = options.limit ?? 10;
-    const release = this.health.cooling("firecrawl")
-      ? undefined
-      : this.reserve(call, SEARCH_CREDITS);
-    if (release) {
-      try {
-        return await this.firecrawlSearch(this.firecrawl!, query, call, limit, options.hours);
-      } catch {
-        // Logged; fall through to the free web search.
-      } finally {
-        release();
+    if (this.firecrawl && !this.health.cooling("firecrawl")) {
+      const allowance = this.allowance(call);
+      const paidLimit = Math.min(limit, searchLimitForCredits(allowance.available));
+      const release =
+        paidLimit > 0 ? this.reserve(call, searchCreditsForLimit(paidLimit), allowance) : undefined;
+      if (release) {
+        try {
+          return await this.firecrawlSearch(this.firecrawl, query, call, paidLimit, options.hours);
+        } catch {
+          // Logged; fall through to the free web search.
+        } finally {
+          release();
+        }
       }
     }
     const { hits, report } = await webSearch(this.web, query, options.hours, limit);
@@ -466,14 +497,17 @@ export class SearchService {
     }
   }
 
-  async creditsLeft(): Promise<number | undefined> {
-    if (!this.firecrawl) return undefined;
-    try {
-      return await this.firecrawl.creditsLeft();
-    } catch (error) {
+  async creditsLeft(cached = false): Promise<number | undefined> {
+    const client = cached ? this.hyper : this.firecrawl;
+    if (!client) return undefined;
+    if (cached && this.creditCache && Date.now() - this.creditCache.at < 60_000)
+      return this.creditCache.value;
+    const value = client.creditsLeft().catch((error: unknown) => {
       this.deps.log?.warn("firecrawl.credits_failed", { error: String(error) });
       return undefined;
-    }
+    });
+    this.creditCache = { at: Date.now(), value };
+    return value;
   }
 }
 

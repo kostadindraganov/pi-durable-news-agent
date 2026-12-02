@@ -11,6 +11,7 @@ import { feedRoutes } from "./routes/feed.ts";
 import { infoRoutes } from "./routes/info.ts";
 import { keywordRoutes } from "./routes/keywords.ts";
 import { logRoutes } from "./routes/logs.ts";
+import { providerRoutes } from "./routes/providers.ts";
 import { sourceRoutes } from "./routes/sources.ts";
 import { tasteRoutes } from "./routes/taste.ts";
 import type { Handlers } from "./routes/types.ts";
@@ -26,6 +27,7 @@ export function createHttpApp(app: App) {
     ...infoRoutes(deps),
     ...workflowRoutes(deps),
     ...scheduleRoutes(deps),
+    ...providerRoutes(deps),
     ...feedRoutes(deps),
     ...tasteRoutes(deps),
     ...keywordRoutes(deps),

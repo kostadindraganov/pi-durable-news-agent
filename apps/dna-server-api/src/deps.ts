@@ -22,6 +22,7 @@ export interface Deps {
   images: Images;
   http: Http;
   catalog: ModelCatalog;
+  researchModel(): string;
   /** The quick model for one-shot jobs. */
   quick: Quick;
   /** Publish dates from pages, with the quick model as the fallback. */

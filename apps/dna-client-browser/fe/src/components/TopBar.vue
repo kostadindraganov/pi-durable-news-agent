@@ -4,10 +4,10 @@ import {
   Activity,
   Clock,
   Coins,
+  Flame,
   LoaderCircle,
   PanelLeft,
   PanelRight,
-  Server,
   SlidersHorizontal,
   WifiOff,
   Zap,
@@ -47,6 +47,8 @@ async function setSchedule(value: string) {
 }
 /** All time: what the agent's model, jev and image generation have cost on this device. */
 const spend = computed(() => agentState.value?.spend);
+const firecrawl = computed(() => info.value?.firecrawl);
+const creditsLeft = computed(() => firecrawl.value?.creditsLeft?.toLocaleString());
 </script>
 
 <template>
@@ -111,9 +113,22 @@ const spend = computed(() => agentState.value?.spend);
       >
         <Coins :size="15" />{{ usd(spend?.totalUsd ?? 0) }}
       </button>
-      <span class="stat device" :title="`Device ${info?.device ?? ''}`" data-testid="device"
-        ><Server :size="15" />{{ info?.deviceName ?? info?.device ?? "device" }}</span
+      <span
+        v-if="firecrawl?.configured"
+        class="stat firecrawl-credits"
+        data-testid="firecrawl-credits"
+        :title="
+          creditsLeft === undefined
+            ? 'Firecrawl balance unavailable'
+            : `Firecrawl account: ${creditsLeft} credits remaining`
+        "
       >
+        <Flame :size="15" aria-hidden="true" />
+        <span
+          ><span class="firecrawl-name">Firecrawl </span
+          >{{ creditsLeft === undefined ? "Unavailable" : `${creditsLeft} left` }}</span
+        >
+      </span>
       <button
         class="bar-button"
         data-cap="runs.read"
@@ -149,3 +164,14 @@ const spend = computed(() => agentState.value?.spend);
     </div>
   </header>
 </template>
+
+<style scoped>
+.firecrawl-credits {
+  white-space: nowrap;
+}
+@media (max-width: 1200px) {
+  .firecrawl-name {
+    display: none;
+  }
+}
+</style>

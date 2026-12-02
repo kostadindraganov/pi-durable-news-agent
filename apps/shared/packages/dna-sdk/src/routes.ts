@@ -181,6 +181,24 @@ export const ROUTES = {
     scope: "settings",
     summary: "Remove a source",
   },
+  "providers.get": {
+    method: "GET",
+    path: "/v1/settings/providers",
+    scope: "settings",
+    summary: "Read LLM, Jev and Firecrawl settings without API keys",
+  },
+  "providers.set": {
+    method: "PATCH",
+    path: "/v1/settings/providers",
+    scope: "settings",
+    summary: "Change the active LLM or Jev provider, or the Firecrawl API key",
+  },
+  "providers.test": {
+    method: "POST",
+    path: "/v1/settings/providers/test",
+    scope: "settings",
+    summary: "Run a small inference request using proposed provider settings",
+  },
   "agent.get": {
     method: "GET",
     path: "/v1/agent",

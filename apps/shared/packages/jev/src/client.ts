@@ -13,16 +13,18 @@ import {
   type SystemOneResponse,
 } from "./types.ts";
 
-export type JevProvider = "mock" | "openrouter" | "typesafe";
+export type JevProvider = "mock" | "openrouter" | "typesafe" | "custom";
 
 const ENDPOINTS = {
   openrouter: "https://openrouter.ai/api/alpha/decisions",
   typesafe: "https://api.typesafe.ai/v1/systemone",
+  custom: undefined,
 } as const;
 
 const DEFAULT_MODELS = {
   openrouter: "~typesafe/jev-latest",
   typesafe: "jev-latest",
+  custom: "jev-latest",
 } as const;
 
 const KEY_ENV = {
@@ -119,9 +121,12 @@ export class JevClient {
     if (
       opts.apiKey !== undefined &&
       opts.provider !== "typesafe" &&
-      opts.provider !== "openrouter"
+      opts.provider !== "openrouter" &&
+      opts.provider !== "custom"
     ) {
-      throw new Error("apiKey requires an explicit live opts.provider (typesafe or openrouter).");
+      throw new Error(
+        "apiKey requires an explicit live opts.provider (typesafe, openrouter or custom).",
+      );
     }
     this.provider = selectProvider(opts.provider);
     this.model = opts.model;
@@ -150,12 +155,12 @@ export class JevClient {
     }
     this.pricing ??= DEFAULT_PRICING[this.provider];
     if (this.provider === "mock") return;
-    this.apiKey = (opts.apiKey ?? process.env[KEY_ENV[this.provider]])?.trim();
+    const keyEnv = this.provider === "custom" ? undefined : KEY_ENV[this.provider];
+    this.apiKey = (opts.apiKey ?? (keyEnv ? process.env[keyEnv] : undefined))?.trim();
     this.endpoint = opts.baseUrl ?? ENDPOINTS[this.provider];
-    if (!this.apiKey) {
-      throw new Error(
-        `Provider "${this.provider}" needs a nonblank apiKey or ${KEY_ENV[this.provider]}.`,
-      );
+    if (!this.endpoint) throw new Error("Custom Jev requires a System One endpoint.");
+    if (!this.apiKey && this.provider !== "custom") {
+      throw new Error(`Provider "${this.provider}" needs a nonblank apiKey or ${keyEnv}.`);
     }
   }
 
@@ -225,7 +230,10 @@ export class JevClient {
         signal.throwIfAborted();
         const res = await fetch(this.endpoint!, {
           method: "POST",
-          headers: { Authorization: `Bearer ${this.apiKey}`, "Content-Type": "application/json" },
+          headers: {
+            ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
+            "Content-Type": "application/json",
+          },
           body: requestText,
           signal,
           redirect: "error",
@@ -245,7 +253,7 @@ export class JevClient {
           await res.body?.cancel();
           const hint =
             res.status === 401
-              ? ` Check the ${KEY_ENV[this.provider]} key.`
+              ? " Check the API key."
               : res.status === 402
                 ? " Check account credits."
                 : "";
@@ -277,7 +285,8 @@ function selectProvider(explicit?: JevProvider): JevProvider {
   // Explicit opts.provider or the existing JEV_LIVE=1 opt-in bypass isolation.
   const isolated = process.env.NODE_TEST_CONTEXT && process.env.JEV_LIVE !== "1";
   const selected = explicit ?? (isolated ? "mock" : process.env.JEV_BACKEND?.trim() || undefined);
-  if (selected !== undefined) {
+  if (explicit === "custom") return explicit;
+  if (selected !== undefined && selected !== "auto") {
     if (selected === "mock" || selected === "typesafe" || selected === "openrouter")
       return selected;
     throw new Error(`Unknown JEV backend "${selected}"; use mock, openrouter, or typesafe.`);

@@ -17,7 +17,6 @@ const versionOf = (file: string) => {
 export function infoRoutes({ app }: RouteDeps): Handlers<"healthz" | "info"> {
   const version = versionOf(join(import.meta.dirname, "../../../../package.json"));
   const piDurable = packageVersion("@earendil-works/pi-durable");
-  let credits: { at: number; left?: number } = { at: 0 };
   return {
     healthz: (_req, res) =>
       res.json({
@@ -27,8 +26,9 @@ export function infoRoutes({ app }: RouteDeps): Handlers<"healthz" | "info"> {
         uptime: Math.round((Date.now() - app.startedAt) / 1000),
       }),
     info: async (_req, res) => {
-      if (app.search.mode === "firecrawl" && Date.now() - credits.at > 10 * 60_000)
-        credits = { at: Date.now(), left: await app.search.creditsLeft() };
+      const creditsLeft = app.search.firecrawlConfigured
+        ? await app.search.creditsLeft(true)
+        : undefined;
       const budget = app.search.budget();
       const model = await app.mainModel();
       const info: Info = {
@@ -47,7 +47,8 @@ export function infoRoutes({ app }: RouteDeps): Handlers<"healthz" | "info"> {
           creditsToday: budget.dailyUsed,
           dailyCap: budget.dailyCap,
           sweepCap: budget.sweepCap,
-          creditsLeft: credits.left,
+          configured: app.search.firecrawlConfigured,
+          creditsLeft,
         },
         search: { engines: app.search.engineHealth() },
       };

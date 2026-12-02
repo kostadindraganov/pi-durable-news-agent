@@ -96,6 +96,10 @@ function refreshTools() {
 export function start(): () => void {
   const stop = new AbortController();
   let cardChanges: Frame[] | undefined;
+  const infoTimer = setInterval(() => {
+    if (connection.value === "live" && info.value?.firecrawl?.configured)
+      void refreshInfo().catch(() => undefined);
+  }, 60_000);
   void follow(
     (signal) => api.stream(signal),
     (frame) => {
@@ -138,7 +142,10 @@ export function start(): () => void {
     (state) => (connection.value = state),
     stop.signal,
   );
-  return () => stop.abort();
+  return () => {
+    clearInterval(infoTimer);
+    stop.abort();
+  };
 }
 
 /** Open dialogs and drawers. */

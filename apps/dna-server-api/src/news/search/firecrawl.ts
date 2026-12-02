@@ -4,6 +4,24 @@ import type { Http } from "../http.ts";
 
 export const FIRECRAWL_API = "https://api.firecrawl.dev";
 
+const SEARCH_SOURCES = [{ type: "web" }, { type: "news" }];
+const RESULTS_PER_CREDIT_BLOCK = 10;
+const CREDITS_PER_SEARCH_BLOCK = 2;
+
+function searchCredits(results: number): number {
+  return Math.max(1, Math.ceil(results / RESULTS_PER_CREDIT_BLOCK)) * CREDITS_PER_SEARCH_BLOCK;
+}
+
+/** Firecrawl applies the result limit separately to web and news. */
+export function searchCreditsForLimit(limit: number): number {
+  return searchCredits(limit * SEARCH_SOURCES.length);
+}
+
+export function searchLimitForCredits(credits: number): number {
+  const blocks = Math.floor(Math.max(0, credits) / CREDITS_PER_SEARCH_BLOCK);
+  return Math.floor((blocks * RESULTS_PER_CREDIT_BLOCK) / SEARCH_SOURCES.length);
+}
+
 export interface FirecrawlHit {
   url: string;
   title: string;
@@ -64,7 +82,7 @@ export class FirecrawlClient {
       {
         query,
         limit: options.limit ?? 10,
-        sources: [{ type: "web" }, { type: "news" }],
+        sources: SEARCH_SOURCES,
         ...(options.tbs ? { tbs: options.tbs } : {}),
         ignoreInvalidURLs: true,
       },
@@ -91,7 +109,9 @@ export class FirecrawlClient {
     const reported = typeof body.creditsUsed === "number";
     return {
       hits,
-      credits: reported ? body.creditsUsed : Math.max(1, Math.ceil(hits.length / 10)) * 2,
+      credits: reported
+        ? body.creditsUsed
+        : searchCredits((data.news?.length ?? 0) + (data.web?.length ?? 0)),
       creditsSource: reported ? "reported" : "estimated",
     };
   }
@@ -124,9 +144,11 @@ export class FirecrawlClient {
   async creditsLeft(): Promise<number | undefined> {
     const res = await this.http.get(`${this.base}/v2/team/credit-usage`, {
       headers: this.headers(),
+      timeoutMs: 5000,
+      noRetryOn: [429, 500, 502, 503, 504],
     });
     const body = this.parse(res, "credit-usage");
     const left = body.data?.remainingCredits ?? body.data?.remaining_credits;
-    return typeof left === "number" ? left : undefined;
+    return typeof left === "number" && Number.isFinite(left) ? left : undefined;
   }
 }

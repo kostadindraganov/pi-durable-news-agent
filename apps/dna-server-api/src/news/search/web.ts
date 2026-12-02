@@ -47,6 +47,11 @@ export class EngineHealth {
     return s;
   }
 
+  reset(name: Engine, enabled: boolean) {
+    this.engines.delete(name);
+    if (enabled) this.state(name);
+  }
+
   cooling(name: Engine): boolean {
     const until = this.engines.get(name)?.coolingUntil;
     return !!until && Date.parse(until) > this.now();

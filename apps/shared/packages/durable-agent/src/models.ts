@@ -1,6 +1,8 @@
-// OpenRouter free chat models for live inference and a deterministic catalog for offline use.
+// Chat model catalogs for OpenRouter, OpenAI-compatible endpoints and offline fixtures.
 // DNA_PROVIDER=faux swaps in a free deterministic model with the same 1M window.
-import { createModels, type MutableModels } from "@earendil-works/pi-ai/models";
+import type { Model } from "@earendil-works/pi-ai";
+import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { createModels, createProvider, type MutableModels } from "@earendil-works/pi-ai/models";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import type { ModelRef } from "@earendil-works/pi-durable";
 
@@ -146,7 +148,7 @@ export async function fetchFreeOpenRouterModels(apiKey: string): Promise<OpenRou
 
 export interface ModelCatalog {
   readonly models: MutableModels;
-  readonly provider: "openrouter" | "faux";
+  readonly provider: CatalogProvider;
   readonly defaultModel: ModelRef;
   list(): ModelInfo[];
   /** A catalog id to a pi-durable model reference; throws for ids outside the catalog. */
@@ -154,8 +156,15 @@ export interface ModelCatalog {
   info(id: string): ModelInfo | undefined;
 }
 
+type CatalogProvider = "openrouter" | "faux" | "custom" | "openai-compatible";
+
 export function createModelCatalog(options: {
-  provider: "openrouter" | "faux";
+  provider: CatalogProvider;
+  endpoint?: string;
+  apiKey?: string;
+  includeConfiguredModel?: boolean;
+  contextWindow?: number;
+  maxTokens?: number;
   installFaux?: (models: MutableModels) => void;
   defaultModel?: string;
   openRouterModels?: OpenRouterModel[];
@@ -189,27 +198,90 @@ export function createModelCatalog(options: {
       info: (id) => all.find((m) => m.id === id),
     };
   }
-  const free = [router, ...(options.openRouterModels ?? bundledFree)];
-  models.setProvider({ ...openrouter, getModels: () => free, getAllModels: () => free });
-  const list = free.map((model): ModelInfo => ({
-    ...freeEntry(model),
-    provider: "openrouter",
-    contextWindow: model.contextWindow,
-    reasoning: model.reasoning,
-    cost: { input: model.cost.input, output: model.cost.output },
-  }));
-  const info = (id: string) => list.find((model) => model.id === id);
-  const ref = (id: string): ModelRef => {
-    if (!info(id)) throw new Error(`Unknown model ${id}. Pick a model from the free catalog.`);
-    return { provider: "openrouter", modelId: id };
+  const { provider, defaultModel, apiKey } = options;
+  const auth = {
+    name: "API key",
+    resolve: async () => ({
+      auth: apiKey ? { apiKey } : { apiKey: "unused", headers: { Authorization: null } },
+    }),
   };
-  const defaultId =
-    options.defaultModel && info(options.defaultModel) ? options.defaultModel : DEFAULT_MODEL;
+  let entries: ModelInfo[];
+  if (provider === "openrouter") {
+    const free = [router, ...(options.openRouterModels ?? bundledFree)];
+    if (
+      options.includeConfiguredModel &&
+      defaultModel &&
+      !free.some((m) => m.id === defaultModel)
+    ) {
+      const known = bundled.find((m) => m.id === defaultModel);
+      free.push(known ?? { ...router, id: defaultModel, name: defaultModel, reasoning: false });
+    }
+    models.setProvider({
+      ...openrouter,
+      ...(apiKey ? { auth: { apiKey: auth } } : {}),
+      getModels: () => free,
+      getAllModels: () => free,
+    });
+    entries = free.map((model) => ({
+      ...freeEntry(model),
+      tier: model.id === DEFAULT_MODEL || model.id.endsWith(":free") ? "Free" : "Configured",
+      provider,
+      contextWindow: model.contextWindow,
+      reasoning: model.reasoning,
+      cost: { input: model.cost.input, output: model.cost.output },
+    }));
+  } else {
+    if (!defaultModel || !options.endpoint) throw new Error("Chat model and endpoint are required");
+    const model: Model<"openai-completions"> = {
+      id: defaultModel,
+      name: defaultModel,
+      provider,
+      api: "openai-completions",
+      baseUrl: options.endpoint,
+      input: ["text"],
+      reasoning: false,
+      contextWindow: options.contextWindow ?? 32_768,
+      maxTokens: options.maxTokens ?? 4096,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    };
+    const chatOnly = openAICompletionsApi();
+    const noRedirect: typeof fetch = (url, init) => fetch(url, { ...init, redirect: "error" });
+    models.setProvider(
+      createProvider({
+        id: provider,
+        baseUrl: options.endpoint,
+        auth: { apiKey: auth },
+        models: [model],
+        api: {
+          stream: (m, context, opts) => chatOnly.stream(m, context, { ...opts, fetch: noRedirect }),
+          streamSimple: (m, context, opts) =>
+            chatOnly.streamSimple(m, context, { ...opts, fetch: noRedirect }),
+        },
+      }),
+    );
+    entries = [
+      {
+        id: model.id,
+        name: model.name,
+        icon: "lab.png",
+        tier: "Configured",
+        provider,
+        contextWindow: model.contextWindow,
+        reasoning: model.reasoning,
+        cost: { input: 0, output: 0 },
+      },
+    ];
+  }
+  const info = (id: string) => entries.find((model) => model.id === id);
+  const ref = (id: string): ModelRef => {
+    if (!info(id)) throw new Error(`Unknown model ${id}. Pick a model from the catalog.`);
+    return { provider, modelId: id };
+  };
   return {
     models,
-    provider: "openrouter",
-    defaultModel: ref(defaultId),
-    list: () => list,
+    provider,
+    defaultModel: ref(defaultModel && info(defaultModel) ? defaultModel : DEFAULT_MODEL),
+    list: () => entries,
     ref,
     info,
   };

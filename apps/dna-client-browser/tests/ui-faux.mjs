@@ -343,8 +343,8 @@ try {
       `the top bar button ${name} has a text label`,
     );
   check(
-    (await page.getByTestId("device").innerText()).trim().length > 0,
-    `the top bar names the device (${(await page.getByTestId("device").innerText()).trim()})`,
+    (await page.locator(".topbar").getByText("test", { exact: true }).count()) === 0,
+    "the top bar omits the device name",
   );
   const spendStat = page.locator('.topbar [data-cap="usage"]');
   check(
@@ -919,6 +919,53 @@ try {
   check(
     missing.length === 0,
     `every capability has a data-cap control${missing.length ? ` (missing ${missing.join(", ")})` : ""}`,
+  );
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Providers", exact: true }).click();
+  const llmProviders = page.getByRole("group", { name: "LLM", exact: true });
+  const jevProviders = page.getByRole("group", { name: "Jev", exact: true });
+  await llmProviders.getByLabel("Provider").selectOption("openai-compatible");
+  check(
+    (await llmProviders.getByLabel("API base URL").inputValue()) === "https://api.openai.com/v1",
+    "Providers offers an editable OpenAI-compatible base URL",
+  );
+  await jevProviders.getByLabel("Provider").selectOption("typesafe");
+  await jevProviders.getByLabel("API key").fill("browser-fixture-key");
+  await page.route("**/v1/settings/providers/test", async (route) => {
+    const body = route.request().postDataJSON();
+    await route.fulfill({
+      status:
+        body.kind === "jev" && body.provider === "typesafe" && body.apiKey === "browser-fixture-key"
+          ? 200
+          : 400,
+      json: { ok: true, model: body.model },
+    });
+  });
+  await jevProviders.getByRole("button", { name: "Test connection" }).click();
+  await page.getByText("Connection test passed.").waitFor();
+  await jevProviders.getByRole("button", { name: "Save" }).click();
+  await page.getByText("Provider saved.").waitFor();
+  await page.getByRole("button", { name: "Close settings" }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Providers", exact: true }).click();
+  await jevProviders.getByPlaceholder("Key configured").waitFor();
+  check(
+    (await jevProviders.getByLabel("Provider").inputValue()) === "typesafe" &&
+      (await jevProviders.getByLabel("API key").inputValue()) === "",
+    "Providers persists Jev settings and the saved key stays masked",
+  );
+  const firecrawl = page.getByRole("group", { name: "Firecrawl", exact: true });
+  await firecrawl.getByLabel("API key").fill("browser-fixture-firecrawl");
+  await firecrawl.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByText("Firecrawl key saved.").waitFor();
+  await firecrawl.getByPlaceholder("Key configured").waitFor();
+  check((await firecrawl.getByLabel("API key").inputValue()) === "", "Firecrawl key stays masked");
+  await page.getByRole("button", { name: "Close settings" }).click();
+  const firecrawlCredits = page.getByTestId("firecrawl-credits");
+  await firecrawlCredits.getByText("470 left", { exact: false }).waitFor();
+  check(
+    (await page.locator('[data-cap="usage"] + [data-testid="firecrawl-credits"]').count()) === 1,
+    "Firecrawl credits left appear next to spend in the header",
   );
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(" | ")}` : ""}`);
   console.log("ALL PASS");
